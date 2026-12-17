@@ -781,12 +781,27 @@ class Api:
         }
 
     def market(self):
-        """Compact market view with the same live/snapshot provenance as /api/status."""
+        """Market overview used by the frontend: live indices/status plus the
+        complete stock, sector, movers and heatmap payload from the server."""
         overview = cse_data.market_overview()
         live = live_refresh.public_status()
+        stock_as_of = overview.get("stockDataAsOf") or overview.get("snapshotAsOf")
+        live_as_of = live.get("asOf") or stock_as_of
+        market_status = live.get("marketStatus") or overview.get("marketStatus")
+        market_payload = dict(overview.get("market") or {})
+        if market_status:
+            market_payload["status"] = market_status
+        market_payload["marketOpen"] = bool(live.get("marketOpen"))
         overview.update({
             "source": live["source"],
+            "asOf": live_as_of,
+            "indexAsOf": live_as_of,
             "lastUpdated": live["lastUpdated"],
+            "marketStatus": market_status,
+            "marketOpen": bool(live.get("marketOpen")),
+            "stockDataAsOf": stock_as_of,
+            "stockSource": "snapshot",
+            "market": market_payload,
             "live": live,
         })
         return overview

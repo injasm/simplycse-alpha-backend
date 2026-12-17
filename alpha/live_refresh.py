@@ -236,6 +236,11 @@ def refresh_once() -> dict:
     return {"ok": True, "asOf": as_of, "marketStatus": _display_status(raw_status), "intervalSeconds": interval}
 
 
+def is_market_open(status: str | None) -> bool:
+    """True only for an explicit CSE open-trading state."""
+    return _is_open(str(status or ""))
+
+
 def public_status() -> dict:
     """Return live/snapshot provenance without making any network request."""
     try:
@@ -265,11 +270,21 @@ def public_status() -> dict:
                 field: item.get(field)
                 for field in ("value", "change", "changePct", "high", "low", "timestamp")
             }
-    as_of = universe.get("asOf")
-    if is_live:
+    stock_as_of = universe.get("snapshotAsOf") or universe.get("asOf")
+    as_of = universe.get("liveAsOf") or stock_as_of
+    market_status = universe.get("marketStatus")
+    market_open = is_market_open(market_status)
+    if is_live and market_open:
         note = (
             f"Live public CSE API values; last successful refresh {saved.get('lastSuccessAt')}. "
-            f"Refresh interval {int(interval)} seconds while the market is active."
+            f"Refresh interval {int(interval)} seconds while the market is open. "
+            f"Company prices and sectors are snapshot data as of {stock_as_of}."
+        )
+    elif is_live:
+        note = (
+            f"Market closed. ASPI, S&P SL20 and market status were refreshed from the public CSE API at "
+            f"{saved.get('lastSuccessAt')}; values reflect the last session. No LIVE badge is shown while "
+            f"the market is closed. Company prices and sectors are snapshot data as of {stock_as_of}."
         )
     elif saved.get("lastError"):
         note = (
@@ -282,6 +297,7 @@ def public_status() -> dict:
         "enabled": ENABLED,
         "source": source,
         "asOf": as_of,
+        "stockDataAsOf": stock_as_of,
         "lastUpdated": saved.get("lastSuccessAt"),
         "lastAttemptAt": saved.get("lastAttemptAt"),
         "lastAttemptSucceeded": bool(saved.get("lastAttemptSucceeded")),
@@ -294,7 +310,8 @@ def public_status() -> dict:
         "closedIntervalSeconds": int(CLOSED_INTERVAL),
         "ageSeconds": round(age, 1) if age is not None else None,
         "staleAfterSeconds": int(stale_after),
-        "marketStatus": universe.get("marketStatus"),
+        "marketStatus": market_status,
+        "marketOpen": market_open,
         "rawMarketStatus": saved.get("rawMarketStatus"),
         "indices": indices,
         "apiBasePublicHost": "www.cse.lk" if "cse.lk" in API_BASE else "configured-test-endpoint",

@@ -85,18 +85,43 @@ def snapshot_status(now=None) -> dict:
 
     # Runtime public-CSE refresh is reported separately from the licensed feed.
     # source="live" only after a fresh successful cycle; any failed cycle falls
-    # back to "snapshot" while preserving the last good values.
+    # back to "snapshot" while preserving the last good values. A closed market
+    # never gets a LIVE badge even though the index values were refreshed.
     live = live_refresh.public_status()
     result["live"] = live
     result["source"] = live["source"]
     result["lastUpdated"] = live["lastUpdated"]
     result["active"]["origin"] = live["source"]
+    result["active"]["marketOpen"] = bool(live.get("marketOpen"))
+    result["stockDataAsOf"] = live.get("stockDataAsOf") or as_of
+    result["stockSource"] = "snapshot"
     if live["source"] == "live":
+        market_open = bool(live.get("marketOpen"))
+        if market_open:
+            badge = "LIVE"
+            mode = "LIVE"
+            status_code_live = "LIVE — PUBLIC CSE API"
+            note = (
+                f"ASPI, S&P SL20 and market open/closed state refresh from the public CSE API "
+                f"every {live['intervalSeconds']} seconds while the market is open. Last successful "
+                f"update: {live['lastUpdated']}. Company prices, sectors and fundamentals remain "
+                f"snapshot-based as of {live.get('stockDataAsOf') or as_of}."
+            )
+        else:
+            badge = "CLOSED"
+            mode = "MARKET CLOSED"
+            status_code_live = "MARKET CLOSED — PUBLIC CSE API VALUES"
+            note = (
+                f"The market is closed. ASPI, S&P SL20 and market status were last refreshed from "
+                f"the public CSE API at {live['lastUpdated']} and reflect the last session. "
+                f"No LIVE badge is shown while the market is closed. Company prices, sectors and "
+                f"fundamentals remain snapshot-based as of {live.get('stockDataAsOf') or as_of}."
+            )
         result["active"].update({
-            "mode": "LIVE",
-            "badge": "LIVE",
-            "status": "LIVE — PUBLIC CSE API",
-            "isStale": False,
+            "mode": mode,
+            "badge": badge,
+            "status": status_code_live,
+            "isStale": not market_open,
             "source": "Colombo Stock Exchange public API (cse.lk/api)",
             "sourceUrl": "https://www.cse.lk/",
             "asOf": live["asOf"],
@@ -104,11 +129,7 @@ def snapshot_status(now=None) -> dict:
             "fetchedAt": live["lastUpdated"],
             "ageHours": round((live.get("ageSeconds") or 0) / 3600.0, 2),
             "marketStatus": live["marketStatus"],
-            "note": (
-                f"ASPI, S&P SL20 and market open/closed state refresh from the public CSE API "
-                f"every {live['intervalSeconds']} seconds while active. Last successful update: "
-                f"{live['lastUpdated']}. Other company and fundamentals data remains snapshot-based."
-            ),
+            "note": note,
             "licenceNote": (
                 "Public CSE website/API values refreshed at runtime; this is not presented as a "
                 "licensed real-time redistribution feed."
@@ -119,6 +140,7 @@ def snapshot_status(now=None) -> dict:
             f" Live refresh is currently unavailable ({live['lastError']}); showing the last "
             f"good values as of {result['active'].get('asOf')} with snapshot provenance."
         )
+        result["active"]["isStale"] = True
     return result
 
 

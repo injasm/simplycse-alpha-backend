@@ -35,9 +35,14 @@ def apply_live_market(*, aspi: dict, sp20: dict, market_status: str,
 
     Stock prices, history and other end-of-day fields are deliberately left
     untouched. No file is written, so an ephemeral deployment disk is irrelevant.
+    Snapshot provenance (asOf/fetchedAt) is preserved separately so company
+    prices are never relabelled with the live index timestamp.
     """
     universe = load_universe()
     with _lock:
+        universe.setdefault("snapshotAsOf", universe.get("asOf"))
+        universe.setdefault("snapshotFetchedAt", universe.get("fetchedAt"))
+        universe.setdefault("snapshotMarketStatus", universe.get("marketStatus"))
         for item in universe.get("indices", []):
             source = aspi if item.get("key") == "aspi" else sp20 if item.get("key") == "sp20" else None
             if not source:
@@ -45,14 +50,13 @@ def apply_live_market(*, aspi: dict, sp20: dict, market_status: str,
             for field in ("value", "change", "changePct", "high", "low", "timestamp"):
                 if source.get(field) is not None:
                     item[field] = source[field]
-        universe["asOf"] = as_of
-        universe["fetchedAt"] = fetched_at
+        universe["liveAsOf"] = as_of
+        universe["liveUpdatedAt"] = fetched_at
         universe["marketStatus"] = market_status
         market = universe.setdefault("market", {})
         market["status"] = market_status
-        market["tradeDate"] = as_of
+        market["statusAsOf"] = fetched_at
         universe["liveRawMarketStatus"] = raw_market_status
-        universe["liveUpdatedAt"] = fetched_at
 
 
 def stocks() -> list[dict]:
@@ -93,19 +97,81 @@ def index(name: str) -> dict | None:
     return None
 
 
+STOCK_QUOTE_FIELDS = (
+    "ticker", "code", "name", "sector", "price", "change", "changePct",
+    "previousClose", "open", "high", "low", "volume", "trades", "turnover",
+    "marketCap", "marketCapText", "lastTradedTime", "volumeText",
+    "turnoverText", "dayRange",
+)
+
+
+def _compact_stock(stock: dict) -> dict:
+    return {key: stock.get(key) for key in STOCK_QUOTE_FIELDS if stock.get(key) is not None}
+
+
+def _market_heatmap(universe: dict, snapshot_as_of: str | None) -> dict:
+    """Sector and large-cap stock tiles for the frontend heatmap.
+
+    Derived from the same server-side snapshot powers the stock directory.
+    """
+    stocks = universe.get("stocks", [])
+    total_cap = sum((s.get("marketCap") or 0) for s in stocks) or 1.0
+    ranked = sorted(stocks, key=lambda s: s.get("marketCap") or 0, reverse=True)
+    tiles = []
+    for stock in ranked[:60]:
+        cap = stock.get("marketCap") or 0
+        tiles.append({
+            "ticker": stock.get("ticker"),
+            "code": stock.get("code"),
+            "name": stock.get("name"),
+            "sector": stock.get("sector"),
+            "price": stock.get("price"),
+            "changePct": stock.get("changePct"),
+            "marketCap": cap,
+            "marketCapText": stock.get("marketCapText"),
+            "weightPct": round((cap / total_cap) * 100, 3),
+        })
+    return {
+        "asOf": snapshot_as_of,
+        "source": "snapshot",
+        "sectors": [
+            {
+                key: sector.get(key)
+                for key in ("name", "count", "marketCap", "marketCapText",
+                            "changePct", "advancers", "decliners", "yearReturn")
+            }
+            for sector in universe.get("sectors", [])
+        ],
+        "stocks": tiles,
+    }
+
+
 def market_overview() -> dict:
     u = load_universe()
+    snapshot_as_of = u.get("snapshotAsOf") or u.get("asOf")
+    stock_rows = u.get("stocks", [])
+    movers = u.get("movers") or {}
     return {
         "source": u.get("source"),
         "sourceUrl": u.get("sourceUrl"),
         "asOf": u.get("asOf"),
+        "snapshotAsOf": snapshot_as_of,
+        "stockDataAsOf": snapshot_as_of,
+        "stockSource": "snapshot",
         "fetchedAt": u.get("fetchedAt"),
         "marketStatus": u.get("marketStatus"),
         "indices": u.get("indices", []),
         "market": u.get("market", {}),
         "sectorCount": len(u.get("sectors", [])),
-        "companyCount": u.get("companyCount") or len(u.get("stocks", [])),
+        "companyCount": u.get("companyCount") or len(stock_rows),
+        "sectors": u.get("sectors", []),
         "sectorIndices": u.get("sectorIndices", []),
+        "movers": movers,
+        "gainers": movers.get("gainers", []),
+        "losers": movers.get("losers", []),
+        "heatmap": _market_heatmap(u, snapshot_as_of),
+        "stocks": [_compact_stock(stock) for stock in stock_rows],
+        "stockCount": len(stock_rows),
         "announcements": (u.get("announcements") or [])[:5],
         "news": (u.get("news") or [])[:5],
     }
