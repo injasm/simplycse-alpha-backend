@@ -29,6 +29,32 @@ def load_universe(force: bool = False) -> dict:
         return _universe
 
 
+def apply_live_market(*, aspi: dict, sp20: dict, market_status: str,
+                      raw_market_status: str, as_of: str, fetched_at: str) -> None:
+    """Atomically apply a successful live index/status refresh in memory.
+
+    Stock prices, history and other end-of-day fields are deliberately left
+    untouched. No file is written, so an ephemeral deployment disk is irrelevant.
+    """
+    universe = load_universe()
+    with _lock:
+        for item in universe.get("indices", []):
+            source = aspi if item.get("key") == "aspi" else sp20 if item.get("key") == "sp20" else None
+            if not source:
+                continue
+            for field in ("value", "change", "changePct", "high", "low", "timestamp"):
+                if source.get(field) is not None:
+                    item[field] = source[field]
+        universe["asOf"] = as_of
+        universe["fetchedAt"] = fetched_at
+        universe["marketStatus"] = market_status
+        market = universe.setdefault("market", {})
+        market["status"] = market_status
+        market["tradeDate"] = as_of
+        universe["liveRawMarketStatus"] = raw_market_status
+        universe["liveUpdatedAt"] = fetched_at
+
+
 def stocks() -> list[dict]:
     return load_universe().get("stocks", [])
 

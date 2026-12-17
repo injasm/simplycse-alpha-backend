@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 
-from . import cse_data, cse_feed
+from . import cse_data, cse_feed, live_refresh
 
 STALE_AFTER_HOURS = 36
 
@@ -50,7 +50,7 @@ def snapshot_status(now=None) -> dict:
         )
         status_code = "STALE — last verified snapshot" if stale else "LAST VERIFIED SNAPSHOT"
     has_history = True
-    return {
+    result = {
         "active": {
             "mode": active_mode,
             "badge": active_mode,
@@ -82,6 +82,44 @@ def snapshot_status(now=None) -> dict:
         },
         "retrievedAt": (now or datetime.now(timezone.utc)).isoformat(),
     }
+
+    # Runtime public-CSE refresh is reported separately from the licensed feed.
+    # source="live" only after a fresh successful cycle; any failed cycle falls
+    # back to "snapshot" while preserving the last good values.
+    live = live_refresh.public_status()
+    result["live"] = live
+    result["source"] = live["source"]
+    result["lastUpdated"] = live["lastUpdated"]
+    result["active"]["origin"] = live["source"]
+    if live["source"] == "live":
+        result["active"].update({
+            "mode": "LIVE",
+            "badge": "LIVE",
+            "status": "LIVE — PUBLIC CSE API",
+            "isStale": False,
+            "source": "Colombo Stock Exchange public API (cse.lk/api)",
+            "sourceUrl": "https://www.cse.lk/",
+            "asOf": live["asOf"],
+            "publishedAt": live["asOf"],
+            "fetchedAt": live["lastUpdated"],
+            "ageHours": round((live.get("ageSeconds") or 0) / 3600.0, 2),
+            "marketStatus": live["marketStatus"],
+            "note": (
+                f"ASPI, S&P SL20 and market open/closed state refresh from the public CSE API "
+                f"every {live['intervalSeconds']} seconds while active. Last successful update: "
+                f"{live['lastUpdated']}. Other company and fundamentals data remains snapshot-based."
+            ),
+            "licenceNote": (
+                "Public CSE website/API values refreshed at runtime; this is not presented as a "
+                "licensed real-time redistribution feed."
+            ),
+        })
+    elif live.get("lastError"):
+        result["active"]["note"] += (
+            f" Live refresh is currently unavailable ({live['lastError']}); showing the last "
+            f"good values as of {result['active'].get('asOf')} with snapshot provenance."
+        )
+    return result
 
 
 def status_for_client(now=None) -> dict:

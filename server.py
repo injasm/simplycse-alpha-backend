@@ -51,6 +51,7 @@ from alpha import (  # noqa: E402
     db as dbmod,
     documents,
     fundamentals as F,
+    live_refresh,
     portfolio as P,
     reports,
     research,
@@ -646,6 +647,8 @@ class Api:
             return self.health()
         if m == "GET" and p == "/api/status":
             return self.status()
+        if m == "GET" and p == "/api/market":
+            return self.market()
         if m == "GET" and p == "/api/coverage":
             return self.coverage()
         if m == "GET" and p == "/api/rankings":
@@ -776,6 +779,17 @@ class Api:
             },
             "disclaimer": chatmod.ASSISTANT_DISCLAIMER,
         }
+
+    def market(self):
+        """Compact market view with the same live/snapshot provenance as /api/status."""
+        overview = cse_data.market_overview()
+        live = live_refresh.public_status()
+        overview.update({
+            "source": live["source"],
+            "lastUpdated": live["lastUpdated"],
+            "live": live,
+        })
+        return overview
 
     def coverage(self):
         data = cached("coverage", 30, lambda: {
@@ -1645,6 +1659,7 @@ def main(argv=None):
     cov = F.coverage_summary()
     feed = cse_feed.feed_status()
     sched = start_scheduler_if_configured()
+    live_refresh.start()
     llm = chatmod.llm_status()
     try:
         httpd = Server((host, port), Handler)
@@ -1656,6 +1671,7 @@ def main(argv=None):
     print(f"  fundamentals: {cov.get('coveredStocks')} of {cov.get('totalStocks')} companies covered ({cov.get('coveragePct')}%), {n} synced on boot")
     print(f"  market data: {status.snapshot_status()['active']['mode']} / {status.snapshot_status()['active']['status']}")
     print(f"  licensed feed: {feed.get('state')}  |  feed scheduler: {('every ' + str(sched) + ' min') if sched else 'off'}")
+    print(f"  live index refresh: {live_refresh.status_line()}")
     print(f"  AI assistant: {llm.get('note')}")
     print("Press Ctrl+C to stop.")
     try:
