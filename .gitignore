@@ -1,0 +1,10 @@
+# Local runtime state (never commit)
+data/alpha/*.db
+data/alpha/*.db-*
+data/alpha/uploads/
+data/alpha/*.log
+.env
+__pycache__/
+*.pyc
+.venv/
+venv/

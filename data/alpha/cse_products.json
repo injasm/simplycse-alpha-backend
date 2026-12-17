@@ -1,0 +1,23 @@
+{
+  "source": "Colombo Stock Exchange — Data Product Description & Data Products Price List (public PDFs)",
+  "sourceUrls": [
+    "https://cdn.cse.lk/pdf/CSE_DATAPRODUCTDESCRIPTION.pdf",
+    "https://cdn.cse.lk/pdf/CSEDATAPRODUCTSPRICELIST.pdf"
+  ],
+  "retrievedAt": "2026-12-16",
+  "note": "Publicly listed products and USD annual list prices. A subscription, display/redistribution permission and — for AI-enabled features — an AI Application (AIAD) licence must be agreed directly with the CSE. Prices are indicative list prices from the published PDF and may change.",
+  "products": [
+    {"code": "RTEMD", "name": "Real-Time Equity Market Data", "mode": "REAL-TIME", "priceUsdPerYear": 22000, "description": "Real-time full order book, bid and ask prices, last traded prices; includes real-time debt and index data.", "fit": "Licensed backend feed for real-time redistribution when the subscription permits it."},
+    {"code": "DTEMD", "name": "Delayed-Time Equity Market Data", "mode": "DELAYED", "priceUsdPerYear": 18900, "description": "20-minute delayed full order book, bid/ask prices, last traded prices, debt and indices.", "fit": "Licensed backend feed when a 20-minute delay is acceptable."},
+    {"code": "EDEMD", "name": "End of Day Equity Market Data", "mode": "END-OF-DAY", "priceUsdPerYear": 15100, "description": "End-of-day equity, debt and index data after market close: closing VWAP, high/low, turnover, volume, market capitalisation.", "fit": "Lowest-cost licensed feed for daily research, screening and portfolio valuation."},
+    {"code": "RTWMA", "name": "CSE Real-Time data on Subscribers' Website or Mobile Application", "mode": "REAL-TIME", "priceUsdPerYear": 26400, "description": "Real-time stream for subscriber websites/apps (no order book): code, previous/open/current/closing price, change, volume, turnover, gainers/losers, indices. Priced per URL.", "fit": "Public website display of real-time data where the licence permits it."},
+    {"code": "DTWMA", "name": "CSE Delayed Data on Subscribers' Website or Mobile Application", "mode": "DELAYED", "priceUsdPerYear": 24900, "description": "20-minute delayed website/mobile data set covering prices, volume, turnover, gainers/losers and indices. Priced per URL.", "fit": "Public website display with a 20-minute delay."},
+    {"code": "EDWMA", "name": "CSE End of Day Data on Subscribers' Website or Mobile Application", "mode": "END-OF-DAY", "priceUsdPerYear": 15100, "description": "End-of-day market data for subscriber websites and mobile apps. Priced per URL / mobile app.", "fit": "Recommended website-display product for an end-of-day research site."},
+    {"code": "CA", "name": "Corporate Actions", "mode": "CORPORATE ACTIONS", "priceUsdPerYear": 12500, "description": "All corporate actions listed on the CSE: splits, dividends, mergers, acquisitions, rights issues, spin-offs.", "fit": "Dividend, rights, split and corporate-action synchronisation."},
+    {"code": "AIAD", "name": "AI Applications", "mode": "LICENCE ADD-ON", "priceUsdPerYear": null, "description": "Use of CSE market data in AI-enabled systems and workflows, including inference, generated outputs and derived/synthetic data. Priced on application with the CSE.", "fit": "Required add-on to confirm before CSE data is used by CSE Alpha AI features."},
+    {"code": "DDNDU", "name": "Non-Display Usage", "mode": "LICENCE ADD-ON", "priceUsdPerYear": 20000, "description": "Programmatic/analytical use of CSE market data in models, scoring, portfolio valuation, risk and indicators.", "fit": "Relevant to server-side scoring, portfolio analytics and screeners."},
+    {"code": "DDNOW", "name": "New Original Works", "mode": "LICENCE ADD-ON", "priceUsdPerYear": 20000, "description": "Derived data values that cannot be reverse engineered to the underlying CSE market data.", "fit": "Relevant to derived research outputs and reports."},
+    {"code": "SYND", "name": "Synthetic Data", "mode": "LICENCE ADD-ON", "priceUsdPerYear": null, "description": "Data generated, simulated, derived or produced using CSE market data (including via AI/statistical techniques).", "fit": "Priced on application; CSE Alpha does not generate synthetic market data."},
+    {"code": "TPD", "name": "Trading Platform Data", "mode": "LICENCE ADD-ON", "priceUsdPerYear": null, "description": "Use within order-entry, execution or trading-platform workflows. Contact CSE for a quote.", "fit": "Not used — Simply CSE does not execute trades."}
+  ]
+}

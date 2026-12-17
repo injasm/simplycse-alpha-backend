@@ -1,0 +1,14 @@
+{
+  "asOf": "2026-12-16T09:27:00.283000+00:00",
+  "fetchedAt": "2026-12-16T13:15:18.189279+00:00",
+  "companyCount": 261,
+  "failedCompanies": 0,
+  "universes": {
+    "gainers": 8,
+    "losers": 6,
+    "active": 8,
+    "announcements": 12,
+    "news": 3
+  },
+  "errors": {}
+}

@@ -1,0 +1,19 @@
+services:
+  - type: web
+    name: simplycse-alpha
+    runtime: python
+    plan: free
+    buildCommand: pip install -r requirements.txt
+    startCommand: python server.py --host 0.0.0.0 --port $PORT
+    healthCheckPath: /api/health
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.13.7
+      - key: CSE_ALPHA_HOST
+        value: 0.0.0.0
+      - key: CSE_ALPHA_ALLOWED_ORIGINS
+        value: https://simplycse.injasmohamed123.workers.dev,http://localhost:8000,http://127.0.0.1:8000
+      - key: CSE_ALPHA_SECURE_COOKIES
+        value: "1"
+      - key: CSE_ALPHA_TRUST_PROXY
+        value: "1"
