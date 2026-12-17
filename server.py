@@ -631,7 +631,7 @@ class Api:
             pass
 
     def record_history(self, entity_type: str, entity_id: str | None, title: str, summary: dict | None = None):
-        u = self.user
+        u = self.resolve_user()
         if not u:
             return
         try:
