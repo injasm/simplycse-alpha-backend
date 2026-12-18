@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 
-from . import cse_data, cse_feed, live_refresh
+from . import cse_data, cse_feed, live_refresh, snapshot_refresh
 
 STALE_AFTER_HOURS = 36
 
@@ -141,6 +141,16 @@ def snapshot_status(now=None) -> dict:
             f"good values as of {result['active'].get('asOf')} with snapshot provenance."
         )
         result["active"]["isStale"] = True
+
+    # DB-backed snapshot refresh diagnostics (separate from the 2-minute live
+    # index/status refresh). Failures keep the previous snapshot and surface here.
+    snapshot = snapshot_refresh.public_status()
+    result["lastSnapshotAttempt"] = snapshot.get("lastAttemptAt")
+    result["lastSnapshotError"] = snapshot.get("lastError")
+    result["lastSnapshotAttemptSucceeded"] = snapshot.get("lastAttemptSucceeded")
+    result["lastSnapshotSuccessAt"] = snapshot.get("lastSuccessAt")
+    result["snapshotRefresh"] = snapshot
+    result["stockDataAsOf"] = result.get("stockDataAsOf") or snapshot.get("lastAsOf") or as_of
     return result
 
 

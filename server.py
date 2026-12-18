@@ -55,6 +55,7 @@ from alpha import (  # noqa: E402
     portfolio as P,
     reports,
     research,
+    snapshot_refresh,
     status,
 )
 
@@ -80,6 +81,7 @@ MAX_HOLDINGS_BODY_BYTES = 256 * 1024
 
 EMAIL_RE = re.compile(r"^[A-Za-z0-9._%+\-]{1,64}@[A-Za-z0-9.\-]{1,190}\.[A-Za-z]{2,24}$")
 TICKER_PATH_RE = re.compile(r"^/api/research/([A-Za-z0-9.]{1,24})$")
+COMPANY_PATH_RE = re.compile(r"^/api/company/([A-Za-z0-9.]{1,24})$")
 REPORT_PATH_RE = re.compile(r"^/api/report/([A-Za-z0-9.]{1,24})\.pdf$")
 UUID_RE = re.compile(r"^[a-f0-9]{8,40}$")
 
@@ -658,6 +660,13 @@ class Api:
         if m == "GET" and p == "/api/screener":
             return self.screener()
 
+        # Full company detail (lazy-loaded by the company page)
+        mm = COMPANY_PATH_RE.match(p)
+        if mm:
+            if m != "GET":
+                raise ApiError(405, "method_not_allowed", "Use GET.")
+            return self.company(cse_data.resolve_ticker(mm.group(1)) or mm.group(1))
+
         # Research
         mm = TICKER_PATH_RE.match(p)
         if mm:
@@ -834,6 +843,12 @@ class Api:
 
     def screener(self):
         return cached("screener", 30, research.screener_universe)
+
+    def company(self, ticker: str):
+        detail = cse_data.stock_detail(ticker)
+        if not detail:
+            raise ApiError(404, "not_found", "Unknown CSE ticker.")
+        return detail
 
     # -- research -----------------------------------------------------------
     def research(self, ticker: str):
@@ -1310,6 +1325,23 @@ class Api:
             cache_clear()
             self.audit("fundamentals.sync", f"companies:{n}", user_id=None)
             return {"synced": n, "at": utcnow()}
+        if action == "snapshot/refresh" and self.method == "POST":
+            res = snapshot_refresh.refresh_once(manual=True, trigger="admin")
+            if res.get("busy"):
+                raise ApiError(409, "refresh_in_progress", "A snapshot refresh is already running. Try again shortly.")
+            if not res.get("ok"):
+                detail = str(res.get("error") or "snapshot refresh failed")
+                self.audit("snapshot.refresh.failed", detail[:500], user_id=None)
+                raise ApiError(
+                    502, "snapshot_refresh_failed",
+                    f"Snapshot refresh failed; the previous snapshot was preserved. {detail[:300]}",
+                    details={"lastSnapshotAttempt": res.get("lastSnapshotAttempt"), "lastSnapshotError": res.get("lastSnapshotError") or detail},
+                )
+            cache_clear()
+            self.audit("snapshot.refresh", json.dumps({
+                k: res.get(k) for k in ("snapshotId", "asOf", "tradeDate", "turnover", "advancers", "decliners", "unchanged", "stocks", "sectors", "durationMs")
+            }), user_id=None)
+            return res
         raise ApiError(404, "not_found", "Admin endpoint not found.")
 
 
@@ -1643,7 +1675,8 @@ def _cli_args(argv):
             print("Environment: CSE_ALPHA_HOST, CSE_ALPHA_PORT, CSE_ALPHA_DB, CSE_ALPHA_ADMIN_TOKEN,")
             print("  OPENAI_API_KEY / OPENAI_BASE_URL / OPENAI_MODEL (optional wording layer), CSE_ALPHA_LLM=auto|on|off,")
             print("  CSE_FEED_PRODUCT, CSE_FEED_URL, CSE_FEED_API_KEY + CSE_FEED_LICENSE_ACK/REDISTRIBUTION_ACK/AI_ACK=1,")
-            print("  CSE_SYNC_INTERVAL_MINUTES (licensed feed scheduler, >=5), CSE_ALPHA_SECURE_COOKIES=1, CSE_ALPHA_TRUST_PROXY=1")
+            print("  CSE_SYNC_INTERVAL_MINUTES (licensed feed scheduler, >=5), CSE_ALPHA_SECURE_COOKIES=1, CSE_ALPHA_TRUST_PROXY=1,")
+            print("  CSE_SNAPSHOT_REFRESH=0|1 (DB-backed EOD snapshot refresh weekdays 14:35/15:05 Asia/Colombo + startup catch-up), CSE_SNAPSHOT_TIMEOUT")
             sys.exit(0)
         else:
             print(f"Unknown argument: {a}", file=sys.stderr)
@@ -1675,6 +1708,7 @@ def main(argv=None):
     feed = cse_feed.feed_status()
     sched = start_scheduler_if_configured()
     live_refresh.start()
+    snapshot_refresh.start()
     llm = chatmod.llm_status()
     try:
         httpd = Server((host, port), Handler)
@@ -1687,6 +1721,7 @@ def main(argv=None):
     print(f"  market data: {status.snapshot_status()['active']['mode']} / {status.snapshot_status()['active']['status']}")
     print(f"  licensed feed: {feed.get('state')}  |  feed scheduler: {('every ' + str(sched) + ' min') if sched else 'off'}")
     print(f"  live index refresh: {live_refresh.status_line()}")
+    print(f"  snapshot refresh: {snapshot_refresh.status_line()}")
     print(f"  AI assistant: {llm.get('note')}")
     print("Press Ctrl+C to stop.")
     try:

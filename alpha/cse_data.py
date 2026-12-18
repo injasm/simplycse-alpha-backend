@@ -1,31 +1,172 @@
-"""Read-only access to the real CSE market snapshot (data/cse-universe.json + history/)."""
+"""Access to the real CSE market snapshot.
+
+The freshest snapshot is persisted in the SQLite database (market_snapshots)
+and loaded from there on boot; data/cse-universe.json is only the last-resort
+baked seed used when the database has no snapshot yet.
+"""
 from __future__ import annotations
 
 import json
 import threading
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from . import config
+from . import db as dbmod
+
+_SL_TZ = timezone(timedelta(hours=5, minutes=30))
 
 _lock = threading.Lock()
 _universe = None
 _universe_mtime = None
+_universe_source = None
 _history_cache: dict[str, dict] = {}
 
 
-def load_universe(force: bool = False) -> dict:
-    global _universe, _universe_mtime
+def _parse_iso(value):
+    if not value:
+        return None
+    try:
+        dt = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+    except (TypeError, ValueError):
+        return None
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    return dt
+
+
+def trade_date_from_iso(value) -> str | None:
+    """Calendar trade date in Asia/Colombo for an ISO timestamp."""
+    dt = _parse_iso(value)
+    if not dt:
+        return None
+    return dt.astimezone(_SL_TZ).strftime("%Y-%m-%d")
+
+
+def _bind_indexes(universe: dict) -> None:
+    stocks = universe.get("stocks", [])
+    universe["_by_ticker"] = {s["ticker"]: s for s in stocks if s.get("ticker")}
+    by_code: dict[str, dict] = {}
+    for stock in stocks:
+        if not stock.get("ticker"):
+            continue
+        by_code.setdefault((stock.get("code") or stock["ticker"].split(".")[0]).upper(), stock)
+    universe["_by_code"] = by_code
+
+
+def _decorate_snapshot(universe: dict) -> None:
+    """Normalise snapshot provenance fields on a loaded/applied payload."""
+    as_of = universe.get("snapshotAsOf") or universe.get("asOf")
+    universe["snapshotAsOf"] = as_of
+    universe["snapshotFetchedAt"] = universe.get("snapshotFetchedAt") or universe.get("fetchedAt")
+    universe["snapshotMarketStatus"] = universe.get("snapshotMarketStatus") or universe.get("marketStatus")
+    if not universe.get("snapshotTradeDate"):
+        universe["snapshotTradeDate"] = trade_date_from_iso(as_of)
+    for key in ("liveAsOf", "liveUpdatedAt", "liveRawMarketStatus"):
+        universe.pop(key, None)
+    _bind_indexes(universe)
+
+
+def _load_db_payload() -> dict | None:
+    try:
+        if not Path(config.DB_PATH).exists():
+            return None
+        row = dbmod.latest_market_snapshot()
+        if not row:
+            return None
+        payload = json.loads(row.get("payload_json") or "")
+        if isinstance(payload, dict) and isinstance(payload.get("stocks"), list) and payload["stocks"]:
+            if not payload.get("snapshotTradeDate") and row.get("trade_date"):
+                payload["snapshotTradeDate"] = row["trade_date"]
+            return payload
+    except Exception:  # noqa: BLE001 - fall back to the baked seed
+        return None
+    return None
+
+
+def _load_file_payload() -> tuple[dict | None, float | None]:
     path = Path(config.UNIVERSE_PATH)
-    mtime = path.stat().st_mtime if path.exists() else None
+    if not path.exists():
+        return None, None
+    try:
+        mtime = path.stat().st_mtime
+        with open(path, encoding="utf-8") as fh:
+            payload = json.load(fh)
+        return (payload if isinstance(payload, dict) else None), mtime
+    except (OSError, ValueError):
+        return None, None
+
+
+def _choose_payload() -> tuple[dict, str, float | None]:
+    file_payload, file_mtime = _load_file_payload()
+    db_payload = _load_db_payload()
+    if db_payload is not None and file_payload is not None:
+        db_as = _parse_iso(db_payload.get("snapshotAsOf") or db_payload.get("asOf"))
+        file_as = _parse_iso(file_payload.get("asOf"))
+        if db_as and file_as and file_as > db_as:
+            return file_payload, "file", file_mtime
+        return db_payload, "db", file_mtime
+    if db_payload is not None:
+        return db_payload, "db", file_mtime
+    if file_payload is not None:
+        return file_payload, "file", file_mtime
+    raise FileNotFoundError(str(config.UNIVERSE_PATH))
+
+
+def load_universe(force: bool = False) -> dict:
+    global _universe, _universe_mtime, _universe_source
+    path = Path(config.UNIVERSE_PATH)
+    try:
+        mtime = path.stat().st_mtime if path.exists() else None
+    except OSError:
+        mtime = None
     with _lock:
-        if _universe is None or force or (mtime and mtime != _universe_mtime):
-            with open(path, encoding="utf-8") as fh:
-                _universe = json.load(fh)
-            _universe["_by_ticker"] = {s["ticker"]: s for s in _universe.get("stocks", [])}
-            _universe["_by_code"] = {}
-            for s in _universe.get("stocks", []):
-                _universe["_by_code"].setdefault((s.get("code") or s["ticker"].split(".")[0]).upper(), s)
-            _universe_mtime = mtime
+        needs_reload = (
+            _universe is None
+            or force
+            or (_universe_source == "file" and mtime is not None and mtime != _universe_mtime)
+        )
+        if not needs_reload:
+            return _universe
+    payload, source, file_mtime = _choose_payload()
+    _decorate_snapshot(payload)
+    with _lock:
+        if _universe is None:
+            _universe = payload
+        else:
+            _universe.clear()
+            _universe.update(payload)
+        _universe_mtime = file_mtime
+        _universe_source = source
+        _history_cache.clear()
+        return _universe
+
+
+def apply_snapshot(payload: dict) -> dict:
+    """Atomically replace the in-memory universe with a freshly built snapshot.
+
+    The existing universe dict is updated in place so modules holding a
+    reference to it (and tests) keep observing the current snapshot.
+    """
+    if not isinstance(payload, dict) or not isinstance(payload.get("stocks"), list) or not payload["stocks"]:
+        raise ValueError("snapshot payload must contain a non-empty stocks list")
+    global _universe_mtime, _universe_source
+    data = {
+        key: value for key, value in payload.items()
+        if key not in ("_by_ticker", "_by_code")
+    }
+    _decorate_snapshot(data)
+    load_universe()
+    path = Path(config.UNIVERSE_PATH)
+    with _lock:
+        _universe.clear()
+        _universe.update(data)
+        try:
+            _universe_mtime = path.stat().st_mtime if path.exists() else None
+        except OSError:
+            _universe_mtime = None
+        _universe_source = "db"
+        _history_cache.clear()
         return _universe
 
 
@@ -84,6 +225,19 @@ def resolve_ticker(text: str | None) -> str | None:
     return s["ticker"] if s else None
 
 
+def stock_detail(identifier: str | None) -> dict | None:
+    """Full persisted company record (profile, disclosures, history, derived
+    metrics) for the on-demand company page. /api/market stays compact."""
+    stock = get_stock(identifier)
+    if not stock:
+        return None
+    universe = load_universe()
+    out = {key: value for key, value in stock.items() if not str(key).startswith("_")}
+    out["snapshotAsOf"] = universe.get("snapshotAsOf") or universe.get("asOf")
+    out["snapshotTradeDate"] = universe.get("snapshotTradeDate") or trade_date_from_iso(out["snapshotAsOf"])
+    return out
+
+
 def index(name: str) -> dict | None:
     u = load_universe()
     for item in u.get("indices", []):
@@ -101,7 +255,8 @@ STOCK_QUOTE_FIELDS = (
     "ticker", "code", "name", "sector", "price", "change", "changePct",
     "previousClose", "open", "high", "low", "volume", "trades", "turnover",
     "marketCap", "marketCapText", "lastTradedTime", "volumeText",
-    "turnoverText", "dayRange",
+    "turnoverText", "dayRange", "returns", "lens", "overall", "rangePos",
+    "volatility", "sparkline", "high52", "low52",
 )
 
 
@@ -149,6 +304,7 @@ def _market_heatmap(universe: dict, snapshot_as_of: str | None) -> dict:
 def market_overview() -> dict:
     u = load_universe()
     snapshot_as_of = u.get("snapshotAsOf") or u.get("asOf")
+    snapshot_trade_date = u.get("snapshotTradeDate") or trade_date_from_iso(snapshot_as_of)
     stock_rows = u.get("stocks", [])
     movers = u.get("movers") or {}
     return {
@@ -156,6 +312,7 @@ def market_overview() -> dict:
         "sourceUrl": u.get("sourceUrl"),
         "asOf": u.get("asOf"),
         "snapshotAsOf": snapshot_as_of,
+        "snapshotTradeDate": snapshot_trade_date,
         "stockDataAsOf": snapshot_as_of,
         "stockSource": "snapshot",
         "fetchedAt": u.get("fetchedAt"),
@@ -182,6 +339,16 @@ def history(ticker: str) -> dict:
     if not stock:
         return {"ticker": ticker, "points": []}
     t = stock["ticker"]
+    in_memory = stock.get("history")
+    if isinstance(in_memory, list) and in_memory:
+        universe = load_universe()
+        return {
+            "ticker": t,
+            "name": stock.get("name"),
+            "points": in_memory,
+            "source": "Colombo Stock Exchange",
+            "asOf": universe.get("snapshotAsOf") or universe.get("asOf"),
+        }
     if t in _history_cache:
         return _history_cache[t]
     path = Path(config.HISTORY_DIR) / f"{t}.json"

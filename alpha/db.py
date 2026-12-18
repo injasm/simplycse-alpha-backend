@@ -180,6 +180,16 @@ CREATE TABLE IF NOT EXISTS corporate_actions_sync (
   source TEXT,
   fetched_at TEXT
 );
+CREATE TABLE IF NOT EXISTS market_snapshots (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  trade_date TEXT NOT NULL,
+  as_of TEXT,
+  fetched_at TEXT NOT NULL,
+  source TEXT,
+  payload_json TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_market_snapshots_trade ON market_snapshots(trade_date, id);
+
 CREATE TABLE IF NOT EXISTS fundamentals_archive (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   ticker TEXT NOT NULL,
@@ -293,3 +303,52 @@ def sync_fundamentals(payload: dict, db_path: Path | str | None = None) -> int:
         set_meta(conn, "fundamentals_generated_at", payload.get("generatedAt") or "")
         conn.execute("COMMIT")
     return len(seen)
+
+
+MARKET_SNAPSHOT_KEEP = 14
+
+
+def save_market_snapshot(payload: dict, trade_date: str | None = None,
+                         db_path: Path | str | None = None,
+                         keep: int = MARKET_SNAPSHOT_KEEP) -> int:
+    """Persist a complete market snapshot row (source of truth across restarts).
+
+    The full universe payload is stored so a Railway redeploy can restore the
+    freshest snapshot from the database instead of the baked seed file. Only
+    the most recent ``keep`` snapshots are retained to bound database growth.
+    """
+    if not isinstance(payload, dict) or not payload.get("stocks"):
+        raise ValueError("market snapshot payload must contain stocks")
+    day = (trade_date or payload.get("snapshotTradeDate") or payload.get("tradeDate") or "")
+    day = str(day or (payload.get("asOf") or "")[:10]).strip()[:10]
+    if not day:
+        raise ValueError("market snapshot requires a trade date")
+    encoded = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
+    with db(db_path) as conn:
+        cur = conn.execute(
+            "INSERT INTO market_snapshots (trade_date, as_of, fetched_at, source, payload_json) VALUES (?,?,?,?,?)",
+            (day, payload.get("asOf"), payload.get("fetchedAt") or utcnow(), payload.get("source"), encoded),
+        )
+        snapshot_id = int(cur.lastrowid)
+        if keep and keep > 0:
+            conn.execute(
+                "DELETE FROM market_snapshots WHERE id NOT IN (SELECT id FROM market_snapshots ORDER BY id DESC LIMIT ?)",
+                (int(keep),),
+            )
+    return snapshot_id
+
+
+def latest_market_snapshot(db_path: Path | str | None = None) -> dict | None:
+    """Return the most recently persisted snapshot row (including payload_json)."""
+    with db(db_path) as conn:
+        row = conn.execute(
+            "SELECT id, trade_date, as_of, fetched_at, source, payload_json FROM market_snapshots ORDER BY id DESC LIMIT 1"
+        ).fetchone()
+    return dict(row) if row else None
+
+
+def market_snapshot_count(conn: sqlite3.Connection) -> int:
+    try:
+        return int(conn.execute("SELECT COUNT(*) FROM market_snapshots").fetchone()[0])
+    except sqlite3.Error:
+        return 0
